@@ -3,120 +3,198 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="智慧物业 AI 的一条报修处理记录：住户原文、九个字段的分析结果、派单规则，以及 AI 不可用时的降级。">
+<meta name="description" content="property-ai 智慧物业报修与工单调度：个人项目，多模态报修理解、规则派单、知识问答与主管辅助。">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'">
-<title>智慧物业 AI · 报修处理记录</title>
+<title>property-ai · 智慧物业报修与工单调度</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <a class="skip" href="#main">跳到正文</a>
-
-<header class="bar">
-  <a class="mark" href="#main">智慧物业 AI</a>
-  <nav aria-label="页面导航">
-    <a href="#record">处理记录</a>
-    <a href="#failure">失败时</a>
-    <a href="#facts">几个数</a>
-    <a href="https://github.com/zzm041/property-ai">源码</a>
-  </nav>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="#main">property-ai<span>.</span></a>
+    <nav aria-label="页面导航">
+      <a href="#overview">概览</a>
+      <a href="#flow">流程</a>
+      <a href="#engineering">实现</a>
+      <a href="#boundaries">AI 边界</a>
+      <a href="#links">源码与文档</a>
+    </nav>
+  </div>
 </header>
 
 <main id="main">
-
-<p class="lede">住户用文字或语音报修，AI 把零散描述整理成九个字段的判定，系统按小区、职责、签到、技能与容量筛人，再由规则派单。维修人员处理，主管跟异常，住户看回执。</p>
-
-<section id="record" class="trace" aria-labelledby="record-title">
-  <h1 id="record-title">一条报修的处理记录</h1>
-  <p class="trace-note">工单 <b>#33</b>，数据取自本地演示库；时间是这台机器上的一次实测。</p>
-
-  <ol class="entries">
-    <li>
-      <p class="t">00:09:22.122</p>
-      <div>
-        <h2>住户提交</h2>
-        <p>“厨房水槽下管道接口持续漏水，地面有一小片积水。”</p>
-        <p class="meta">租户 5 · 小区 5 · 房屋 1 · 无附件</p>
+  <section class="hero wrap" id="overview">
+    <div class="hero-copy">
+      <p class="eyebrow">个人项目 · 独立开发（AI 辅助）</p>
+      <h1>智慧物业<br>报修与工单调度</h1>
+      <p class="lead">面向住户和物业工作人员的报修协同系统。住户用文字、图片或语音描述问题，系统把非结构化信息整理成可校验的字段，再由规则服务完成派单；模型不直接选择维修人员。</p>
+      <div class="hero-tags">
+        <span>Python · FastAPI</span><span>Celery · RabbitMQ</span><span>MySQL · Redis</span><span>Milvus · Qwen</span><span>微信小程序</span>
       </div>
-    </li>
-    <li>
-      <p class="t">00:09:22.258</p>
-      <div>
-        <h2>工单先落库</h2>
-        <p>此时还没有任何 AI 结论，状态是 <code>PENDING_ANALYSIS</code>。分析失败也不会丢单。</p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/zzm041/property-ai">查看 GitHub 源码</a>
+        <a class="btn ghost" href="#flow">看一次报修如何流转</a>
       </div>
-    </li>
-    <li>
-      <p class="t">00:09:45.414</p>
-      <div>
-        <h2>九个字段的判定写入</h2>
-        <p>模型输出按固定 schema 校验：缺字段或枚举越界即判失败，不落库。</p>
-        <pre><code>{
-  "category": "PLUMBING",
-  "subcategory": null,
-  "severity": "MEDIUM",
-  "priority": "HIGH",
-  "summary": "厨房水槽下管道接口持续漏水，地面有一小片积水。",
-  "risk": "none",
-  "required_role": "STAFF",
-  "required_skill": "maintenance",
-  "confidence": 0.950
-}</code></pre>
-        <p class="meta">prompt wo-analysis-v26-summary-fidelity · 状态转 PENDING_ASSIGNMENT</p>
-      </div>
-    </li>
-    <li>
-      <p class="t">派单</p>
-      <div>
-        <h2>规则决定人选，AI 不点名</h2>
-        <p>先按服务范围、职责、签到状态、技能与在手工单量筛，再由派单策略选人；同一单 600 秒内不会重复派给被拒或超时的人。</p>
-        <p class="meta">候选条件：STAFF · maintenance · 当班 · 容量未满</p>
-      </div>
-    </li>
-  </ol>
-</section>
+      <p class="meta">2026.09—2026.11 · 本地部署与核心链路验证</p>
+    </div>
 
-<section id="failure" class="trace" aria-labelledby="failure-title">
-  <h2 id="failure-title">AI 不可用时，记录长什么样</h2>
-  <p>同一套流程在本地跑过多次失败，库里留着原始错误码。下面两个是真实出现过的：</p>
-
-  <ol class="entries">
-    <li>
-      <p class="t">6.3 – 12.3 秒</p>
-      <div>
-        <h2><code>AI.UNAVAILABLE</code></h2>
-        <p>模型服务连不上或名额不够。工单留在 <code>PENDING_ANALYSIS</code>，进人工队列，不阻塞住户看进度。</p>
+    <div class="hero-visual" aria-label="报修流程示意">
+      <div class="mock-window">
+        <div class="mock-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="mock-title">工单 · 流程示意</span></div>
+        <div class="mock-body">
+          <div class="ticket-top"><span class="badge">住户报修</span><span class="ticket-id">示意</span></div>
+          <p class="quote">“厨房的灯打开以后不亮，请安排维修。”</p>
+          <div class="timeline">
+            <div class="tl done"><b>1</b><div><strong>报修入库</strong><small>保留文字、图片与语音附件</small></div></div>
+            <div class="tl done"><b>2</b><div><strong>异步理解</strong><small>抽取类别、严重度、所需工种与位置等字段</small></div></div>
+            <div class="tl done"><b>3</b><div><strong>规则派单</strong><small>校验小区、签到、技能与容量后匹配人员</small></div></div>
+            <div class="tl"><b>4</b><div><strong>接单与回执</strong><small>处理记录、前后照片、确认与异常跟进</small></div></div>
+          </div>
+          <div class="mock-foot"><span class="soft-tag">结构化字段</span><span class="soft-tag">Pydantic 校验</span><span class="soft-tag">失败保留工单</span></div>
+        </div>
       </div>
-    </li>
-    <li>
-      <p class="t">0.2 – 0.4 秒</p>
-      <div>
-        <h2><code>AI.INVALID_OUTPUT</code></h2>
-        <p>模型返回了内容，但结构校验没过（字段缺失、枚举越界、摘要与原文对不上）。同样不落库，重试或转人工。</p>
+    </div>
+  </section>
+
+  <section class="section" id="flow">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="kicker">01 / 用户流程</p>
+        <h2>一张工单，连接住户、维修人员和物业主管。</h2>
+        <p class="sub">前端是分角色的微信原生小程序，后端是模块化单体 + 异步 Worker。业务数据先落库，AI 分析在后台执行。</p>
       </div>
-    </li>
-  </ol>
-  <p class="note">失败路径是主流程的一部分：工单先落库，AI 挂掉时仍可创建、仍可人工派单。</p>
-</section>
+      <div class="flow-grid">
+        <article class="flow-card">
+          <div class="flow-index">01</div>
+          <h3>提交报修</h3>
+          <p>住户在有效授权范围内提交文字、图片和语音。系统先保存工单与附件，不等待模型返回。</p>
+        </article>
+        <article class="flow-card">
+          <div class="flow-index">02</div>
+          <h3>AI 理解与校验</h3>
+          <p>Celery Worker 调用模型整理问题事实、职责、风险和待澄清内容；结果通过结构化字段校验后才进入后续环节。</p>
+        </article>
+        <article class="flow-card">
+          <div class="flow-index">03</div>
+          <h3>规则调度</h3>
+          <p>业务服务按小区、服务关系、签到、技能与当前容量筛选人员；安全、燃气等场景转人工。主管可以带理由改派。</p>
+        </article>
+        <article class="flow-card">
+          <div class="flow-index">04</div>
+          <h3>处理、回执与异常</h3>
+          <p>维修人员接单、到场并提交处理记录和回执；住户确认或继续反馈。工单重开时保留旧回执与媒体历史。</p>
+        </article>
+      </div>
+    </div>
+  </section>
 
-<section id="facts" class="facts-wrap" aria-labelledby="facts-title">
-  <h2 id="facts-title">几个不随机器状态变的数</h2>
-  <dl class="facts">
-    <div><dt>分析输出</dt><dd><b>9</b> 个字段</dd></div>
-    <div><dt>派单冷却</dt><dd><b>600</b> 秒</dd></div>
-    <div><dt>运行容器</dt><dd><b>11</b> 个</dd></div>
-    <div><dt>测试总量</dt><dd><b>2,727</b> 条</dd></div>
-  </dl>
-  <p class="note">2,727 条测试中 20 条未通过，原因写在仓库 reports 目录，没有隐藏。</p>
-  <p class="note">技术栈：微信原生小程序 · FastAPI · Celery · MySQL · Redis · RabbitMQ · Milvus · Qwen 27B（本地）· Docker Compose · Nginx。</p>
-</section>
+  <section class="section alt" id="engineering">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="kicker">02 / 我做了什么</p>
+        <h2>把 AI 放进业务流程，而不是让它替代业务规则。</h2>
+        <p class="sub">项目覆盖从报修理解到调度、知识问答和异常处理的核心链路；以下内容都能在仓库代码与验证报告中找到对应实现。</p>
+      </div>
+      <div class="work-grid">
+        <article class="work-card">
+          <span class="card-label">核心链路</span>
+          <h3>异步报修分析</h3>
+          <p>工单先入库，Worker 再处理文字、语音和图片。模型输出经过 Pydantic 字段与取值范围校验，失败保留原工单并留出人工处理路径，不把失败分析当成派单依据。</p>
+        </article>
+        <article class="work-card">
+          <span class="card-label">调度与权限</span>
+          <h3>规则派单与三层访问控制</h3>
+          <p>派单检查租户/小区、员工关系、当天签到、技能和当前负载。访问控制由角色默认拒绝、查询条件中的租户/小区约束以及数据库约束共同保证。</p>
+        </article>
+        <article class="work-card">
+          <span class="card-label">可靠性</span>
+          <h3>幂等、重试与历史保留</h3>
+          <p>Redis 限流、Celery / RabbitMQ 异步任务、持久任务投递和幂等控制。多附件按文件处理并在恢复时复用已完成结果；工单重开保留旧回执与两轮处理历史。</p>
+        </article>
+        <article class="work-card">
+          <span class="card-label">知识问答</span>
+          <h3>可追溯的物业知识检索</h3>
+          <p>使用 Milvus、bge-m3 与重排做知识检索，按租户、小区和可见范围过滤，复核文档版本与引用；证据不足时返回拒答，而不是生成无依据的答案。</p>
+        </article>
+        <article class="work-card">
+          <span class="card-label">主管辅助</span>
+          <h3>受限只读工具</h3>
+          <p>可选的 Agent 辅助模式提供权限自检、队列和单工单诊断三个只读工具，支持直接调用与可选 LangChain 工具链。每次工具调用重新鉴权，派单与状态变更仍由主管操作。</p>
+        </article>
+        <article class="work-card">
+          <span class="card-label">工程化</span>
+          <h3>模块边界与本地部署</h3>
+          <p>模块化单体 + Worker，Provider 隔离模型、语音、短信与存储；提供 Docker Compose、Nginx、自托管模型配置、安装与运维文档。</p>
+        </article>
+      </div>
+    </div>
+  </section>
 
+  <section class="section" id="boundaries">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="kicker">03 / AI 的边界</p>
+        <h2>模型负责抽取和理解，业务规则负责决定。</h2>
+      </div>
+      <div class="matrix">
+        <div class="matrix-row head"><span>环节</span><span>怎么实现</span><span>边界</span></div>
+        <div class="matrix-row"><strong>报修理解</strong><span>本地 Qwen 系列模型处理文本，Provider 接入语音与视觉分析</span><span class="tag-c">只输出结构化字段，不直接操作员工选择</span></div>
+        <div class="matrix-row"><strong>规则派单</strong><span>业务服务校验范围、签到、技能、容量与派单政策</span><span class="tag-c">燃气/安全类转人工；不自动联系第三方</span></div>
+        <div class="matrix-row"><strong>知识问答</strong><span>Milvus + bge-m3 + 重排，回答附带来源</span><span class="tag-c">权限与版本复核；证据不足拒答</span></div>
+        <div class="matrix-row"><strong>主管辅助</strong><span>只读工具读取队列与工单诊断，生成跟进建议</span><span class="tag-c">默认关闭；工具每次重新鉴权</span></div>
+      </div>
+      <div class="stack-strip" aria-label="技术栈">
+        <div><span>后端</span><p>Python 3.12 · FastAPI · Pydantic v2 · SQLAlchemy 2 · Alembic</p></div>
+        <div><span>异步与数据</span><p>Celery · RabbitMQ · Redis · MySQL 8</p></div>
+        <div><span>检索与模型</span><p>Milvus · bge-m3 · Qwen 系列 · 本地 Ollama 运行</p></div>
+        <div><span>前端与部署</span><p>微信原生小程序 · Docker Compose · Nginx</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section alt" id="verification">
+    <div class="wrap narrow">
+      <div class="verify-box">
+        <p class="kicker">04 / 验证说明</p>
+        <h2>当前阶段：本地部署与核心链路验证。</h2>
+        <p>报修分析、规则派单、多附件恢复、工单重开与知识问答均有对应的代码实现、测试和报告记录，保存在仓库 <code>reports/</code> 目录。部分报告是历史阶段的快照，用于追溯当时的行为；它们不代表生产可靠性或全量测试永远通过。</p>
+        <div class="verify-points">
+          <span>核心链路本地验证</span><span>自动化测试与回归记录</span><span>自托管模型与检索</span><span>真实工单状态与历史追溯</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="links">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="kicker">05 / 源码与文档</p>
+        <h2>可以直接阅读的仓库与部署文档。</h2>
+      </div>
+      <div class="link-grid">
+        <a class="link-card" href="https://github.com/zzm041/property-ai">
+          <span class="link-arrow">↗</span><h3>GitHub 源码仓库</h3><p>完整代码、设计文档、接口契约与报告目录。</p>
+        </a>
+        <a class="link-card" href="https://github.com/zzm041/property-ai/blob/main/deploy/CUSTOMER-INSTALL.md">
+          <span class="link-arrow">↗</span><h3>安装与初始化</h3><p>独立环境配置、数据库初始化与模型接入说明。</p>
+        </a>
+        <a class="link-card" href="https://github.com/zzm041/property-ai/blob/main/deploy/CUSTOMER-OPERATIONS.md">
+          <span class="link-arrow">↗</span><h3>运行与维护</h3><p>启动、备份、恢复与日常运维文档。</p>
+        </a>
+        <a class="link-card" href="https://github.com/zzm041/property-ai/blob/main/docs/06-API-CONTRACT.md">
+          <span class="link-arrow">↗</span><h3>接口契约</h3><p>API 行为、错误约定与工单状态流转。</p>
+        </a>
+      </div>
+    </div>
+  </section>
 </main>
 
 <footer>
-  <a href="https://github.com/zzm041/property-ai">github.com/zzm041/property-ai</a>
-  <a href="https://github.com/zzm041/property-ai/blob/main/deploy/CUSTOMER-INSTALL.md">安装与初始化</a>
-  <a href="https://github.com/zzm041/property-ai/blob/main/deploy/CUSTOMER-OPERATIONS.md">运行与维护</a>
+  <div class="wrap footer-inner">
+    <span>property-ai · 智慧物业报修与工单调度</span>
+    <span>个人独立开发｜AI 辅助开发 · <a href="https://github.com/zzm041/property-ai">GitHub</a></span>
+  </div>
 </footer>
-
 </body>
 </html>
